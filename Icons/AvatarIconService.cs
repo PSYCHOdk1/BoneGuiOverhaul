@@ -246,7 +246,19 @@ namespace BoneGuiOverhaul.Icons
                 tex.wrapMode = TextureWrapMode.Clamp;
                 tex.filterMode = FilterMode.Trilinear;
                 tex.anisoLevel = 4;
-                tex.LoadRawTextureData(rawRgba);
+
+                // Texture2D with mipChain=true expects buffer sized for all mip levels; mip 0 sits at offset 0 and Apply(true, true) generates the rest!
+                int expectedLen = tex.GetRawTextureData().Length;
+                if (expectedLen > rawRgba.Length)
+                {
+                    byte[] mipBuf = new byte[expectedLen];
+                    Buffer.BlockCopy(rawRgba, 0, mipBuf, 0, rawRgba.Length);
+                    tex.LoadRawTextureData(mipBuf);
+                }
+                else
+                {
+                    tex.LoadRawTextureData(rawRgba);
+                }
                 tex.Apply(true, true);
 
                 var sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f);

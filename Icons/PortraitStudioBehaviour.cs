@@ -22,10 +22,10 @@ namespace BoneGuiOverhaul.Icons
         public PortraitStudioBehaviour(IntPtr ptr) : base(ptr) { }
 
         private const int StudioLayer = 31;
-        private const int BoothCount = 8;
+        private const int BoothCount = 6;
         private const int BatchRenderSlotCount = 4;
         private const float BoothSpacingX = 65f;
-        private const int MaxMipWaitFrames = 6;
+        private const int MaxMipWaitFrames = 24;
         private static readonly Vector3 StudioBaseOrigin = new Vector3(0f, -650f, 0f);
 
         private static PortraitStudioBehaviour _instance;
@@ -81,6 +81,9 @@ namespace BoneGuiOverhaul.Icons
         private int _batchDone;
         private int _framesSinceLastLaunch;
         private int _capturesSinceSave;
+        private bool _streamBoostActive;
+        private int _prevMaxFileIO;
+        private int _prevRenderersPerFrame;
 
         public bool IsBatchRunning { [HideFromIl2Cpp] get => _batchActive; }
         public int BatchDone { [HideFromIl2Cpp] get => _batchDone; }
@@ -352,19 +355,51 @@ namespace BoneGuiOverhaul.Icons
             _batchTotal = _lazyQueue.Count;
             _batchDone = 0;
             _batchActive = _batchTotal > 0;
+            if (_batchActive) EnableStreamingBoost();
             AvatarIconService.RaiseBatchProgress(_batchDone, _batchTotal, _batchActive);
-            MelonLogger.Msg($"[BoneGuiOverhaul] Starting 8-booth batched parallel bake for {_batchTotal} avatars ({mode}, forceRebake={forceRebake}).");
+            MelonLogger.Msg($"[BoneGuiOverhaul] Starting {BoothCount}-booth batched parallel bake for {_batchTotal} avatars ({mode}, forceRebake={forceRebake}).");
         }
 
         [HideFromIl2Cpp]
         public void CancelBatchBake()
         {
             _batchActive = false;
+            RestoreStreamingBoost();
             ResetAllBooths();
             _lazyQueue.Clear();
             _queuedBarcodes.Clear();
             AvatarUserDataStore.SaveIfDirty();
             AvatarIconService.RaiseBatchProgress(_batchDone, _batchTotal, false);
+        }
+
+        [HideFromIl2Cpp]
+        private void EnableStreamingBoost()
+        {
+            if (_streamBoostActive) return;
+            try
+            {
+                _prevMaxFileIO = QualitySettings.streamingMipmapsMaxFileIORequests;
+                _prevRenderersPerFrame = QualitySettings.streamingMipmapsRenderersPerFrame;
+                if (QualitySettings.streamingMipmapsMaxFileIORequests < 2048)
+                    QualitySettings.streamingMipmapsMaxFileIORequests = 2048;
+                if (QualitySettings.streamingMipmapsRenderersPerFrame < 512)
+                    QualitySettings.streamingMipmapsRenderersPerFrame = 512;
+                _streamBoostActive = true;
+            }
+            catch { }
+        }
+
+        [HideFromIl2Cpp]
+        private void RestoreStreamingBoost()
+        {
+            if (!_streamBoostActive) return;
+            _streamBoostActive = false;
+            try
+            {
+                QualitySettings.streamingMipmapsMaxFileIORequests = _prevMaxFileIO;
+                QualitySettings.streamingMipmapsRenderersPerFrame = _prevRenderersPerFrame;
+            }
+            catch { }
         }
 
         [HideFromIl2Cpp]
@@ -419,6 +454,7 @@ namespace BoneGuiOverhaul.Icons
 
         private void OnDestroy()
         {
+            RestoreStreamingBoost();
             ResetAllBooths();
         }
 
@@ -712,8 +748,7 @@ namespace BoneGuiOverhaul.Icons
                                             {
                                                 tex.minimumMipmapLevel = 0;
                                                 tex.requestedMipmapLevel = 0;
-                                                if (tex.width >= 128 || tex.height >= 128)
-                                                    booth.StreamingTextures.Add(tex);
+                                                booth.StreamingTextures.Add(tex);
                                             }
                                         }
                                         catch { }
@@ -1176,6 +1211,7 @@ namespace BoneGuiOverhaul.Icons
                 if (_lazyQueue.Count == 0 && !HasAnyActiveBooth())
                 {
                     _batchActive = false;
+                    RestoreStreamingBoost();
                     AvatarUserDataStore.SaveIfDirty();
                     try { Resources.UnloadUnusedAssets(); } catch { }
                     MelonLogger.Msg($"[BoneGuiOverhaul] Batch icon bake complete ({_batchDone}/{_batchTotal}).");
